@@ -27,7 +27,7 @@ Visual Studio can open the root `PeekJet.csproj`; install the .NET Framework 4.8
 
 | Path | Purpose |
 | --- | --- |
-| `src/PeekJet/` | Application entry point, interaction, Win32/DWM interop and themes |
+| `src/PeekJet/` | Application entry point, window scanner, settings storage, interaction, Win32/DWM interop and themes |
 | `tests/SelfTest.cs` | Rendering, window, layout and avoidance checks |
 | `assets/` | Application icon and Windows manifest |
 | `tools/ThemeGallery.cs` | Synthetic editor scenes for documentation screenshots |

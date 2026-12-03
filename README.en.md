@@ -16,10 +16,10 @@
 
 ## Features
 
-- **Global typing hide**: keyboard input in any foreground app hides the dock. It fades back in place after about 1.2 seconds without typing, keeping editors, terminals and other input surfaces clear. Enabled by default; optional in the menu.
+- **Global typing hide**: keyboard input in any foreground app hides the dock immediately. It fades back in place after about 1.2 seconds without typing, keeping editors, terminals and other input surfaces clear. Enabled by default; optional in the menu.
 - **Click-through and gradual activation**: idle translucency lets mouse actions reach the window underneath. Hover steadily to brighten and select; default 150ms, customizable from 50 to 2000ms.
-- **Multiple monitors and four-edge docking**: follow the current VS Code window or pin a monitor, with dragging, cross-monitor movement and different display scales.
-- **Live workspace previews**: supports VS Code / Insiders and project-name labels. The current editor is subdued; click another preview to switch or restore its window.
+- **Multiple monitors and four-edge docking**: follow the current VS Code window or pin a monitor, with dragging, cross-monitor movement, different display scales and edge-aware tooltip placement.
+- **Live workspace previews**: supports VS Code / Insiders and project-name labels. Window focus and minimize state sync via Windows events; the current editor is subdued, and clicking another preview switches or restores its window.
 - **Project names mode**: switch to compact labels from the context menu, with four-edge docking and all themes.
 - **Automatic visibility**: stays visible when switching between multiple windows and hides when zero or one remains.
 - **Personalization**: four themes plus system appearance, adjustable preview sizes and saved preferences.

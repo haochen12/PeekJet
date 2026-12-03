@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Platform x64
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/PeekJet/` | 应用入口、预览交互、Win32/DWM 接口与主题 |
+| `src/PeekJet/` | 应用入口、窗口扫描、设置存储、预览交互、Win32/DWM 接口与主题 |
 | `tests/SelfTest.cs` | 主题、窗口交互、布局和输入避让检查 |
 | `assets/` | 程序图标与 Windows manifest |
 | `tools/ThemeGallery.cs` | 使用合成工作区生成主题展示图 |
