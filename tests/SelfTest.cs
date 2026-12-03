@@ -281,6 +281,26 @@ namespace PeekJet
                 dock.SelectHoverDelay(100);
                 Check(!dock.SelectionEnabled && Math.Abs(dock.Opacity - 0.58) < 0.01,
                     "Changing delay clears an in-progress dwell instead of immediately arming", results);
+
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var menu = (ContextMenuStrip)typeof(PreviewDock).GetField("menu", flags).GetValue(dock);
+                var area = Screen.PrimaryScreen.WorkingArea;
+                menu.Show(new Point(area.Left + 10, area.Top + 10));
+                dock.SelectHoverDelay(350);
+                Check(dock.SelectionEnabled && dock.Opacity > 0.9 && (Native.ExtendedStyle(dock.Handle) & 0x20) == 0,
+                    "Adjusting hover delay from open menu preserves active dock state", results);
+                menu.Close();
+
+                dock.SelectEdge(DockEdge.Top);
+                Check(dock.TooltipLocation(new Point(40, 10)).Y > 10, "Top dock places tooltip below pointer", results);
+                dock.SelectEdge(DockEdge.Bottom);
+                Check(dock.TooltipLocation(new Point(40, 40)).Y < 40, "Bottom dock places tooltip above pointer", results);
+                dock.SelectEdge(DockEdge.Right);
+                Check(dock.TooltipLocation(new Point(120, 40)).X < 120, "Right dock shifts tooltip inward from right edge", results);
+
+                Check(WindowTitles.ProjectName("main.cs - my-app - Visual Studio Code") == "my-app", "Parses standard project title", results);
+                Check(WindowTitles.ProjectName("● app.ts - api-server [WSL: Ubuntu] - Visual Studio Code - Insiders") == "api-server", "Strips remote context and dirty marker", results);
+                Check(WindowTitles.ProjectName("Visual Studio Code") == "未打开项目", "Handles empty workspace title", results);
             }
         }
 

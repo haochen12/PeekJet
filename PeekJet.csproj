@@ -22,7 +22,9 @@
     <Reference Include="System.Windows.Forms" />
     <Compile Include="src\PeekJet\Program.cs" />
     <Compile Include="src\PeekJet\Native.cs" />
+    <Compile Include="src\PeekJet\Settings.cs" />
     <Compile Include="src\PeekJet\Themes.cs" />
+    <Compile Include="src\PeekJet\WindowScanner.cs" />
     <Compile Include="src\PeekJet\AssemblyInfo.cs" />
     <Compile Include="tests\SelfTest.cs" />
     <Compile Include="tools\ThemeGallery.cs" />

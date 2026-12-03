@@ -8,6 +8,7 @@ namespace PeekJet
     {
         internal delegate bool EnumWindowProc(IntPtr hwnd, IntPtr parameter);
         internal delegate IntPtr KeyboardHookProc(int code, IntPtr message, IntPtr data);
+        internal delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint eventThread, uint eventTime);
         [StructLayout(LayoutKind.Sequential)] internal struct Rect
         {
             public int Left, Top, Right, Bottom;
@@ -35,6 +36,8 @@ namespace PeekJet
         [DllImport("user32.dll", SetLastError = true)] internal static extern IntPtr SetWindowsHookEx(int hook, KeyboardHookProc callback, IntPtr module, uint thread);
         [DllImport("user32.dll")] internal static extern bool UnhookWindowsHookEx(IntPtr hook);
         [DllImport("user32.dll")] internal static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+        [DllImport("user32.dll")] internal static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc callback, uint processId, uint threadId, uint flags);
+        [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(IntPtr hook);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr GetModuleHandle(string name);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint size);

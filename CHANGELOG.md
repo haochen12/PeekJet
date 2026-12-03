@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5 — 2026-12-03
+
+- Use Windows event hooks for foreground and minimize transitions alongside a 1200 ms fallback scan, and wake single-instance launches immediately via a registered wait handle.
+- Trigger typing avoidance immediately on keyboard input, preserve active dock state when adjusting hover delay from an open menu, and adapt tooltip placement to the active dock edge.
+- Adjust footer and control spacing in Project names mode so page indicator dots stay clear of labels and buttons.
+- Split window discovery and settings persistence into dedicated modules (`WindowScanner.cs` and `Settings.cs`) and add tests for menu delay changes, tooltip placement, and title parsing.
+
 ## 0.2.4 — 2026-11-17
 
 - Rename and document the two display modes as Live preview mode and Project names mode, with side-by-side README examples.

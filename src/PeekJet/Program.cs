@@ -34,7 +34,7 @@ namespace PeekJet
                 if (!created) { wake.Set(); return; }
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { Log(e.Exception); };
                 try { Application.Run(new PreviewDock(wake)); }
-                catch (Exception e) { Log(e); MessageBox.Show("启动失败：" + e.Message, "VS Code 预览"); }
+                catch (Exception e) { Log(e); MessageBox.Show("启动失败：" + e.Message, "PeekJet · 闪览"); }
             }
         }
         internal static void Log(Exception error)
@@ -46,136 +46,6 @@ namespace PeekJet
                 File.AppendAllText(Path.Combine(dir, "error.log"), DateTime.Now.ToString("s") + " " + error + Environment.NewLine);
             }
             catch { }
-        }
-    }
-
-    internal sealed class CodeWindow
-    {
-        internal IntPtr Handle;
-        internal string Title;
-        internal bool Minimized;
-        private string cachedTitle, cachedProject;
-        internal string ProjectName
-        {
-            get
-            {
-                if (cachedProject == null || cachedTitle != Title)
-                { cachedTitle = Title; cachedProject = WindowTitles.ProjectName(Title); }
-                return cachedProject;
-            }
-        }
-    }
-
-    internal static class WindowTitles
-    {
-        internal static string ProjectName(string title)
-        {
-            string name = (title ?? "").Trim();
-            if (name.Length == 0 || name == "Visual Studio Code" || name == "Visual Studio Code - Insiders") return "未打开项目";
-            string[] suffixes = { " - Visual Studio Code - Insiders", " - Visual Studio Code Insiders", " - Visual Studio Code" };
-            foreach (string suffix in suffixes)
-            {
-                if (!name.EndsWith(suffix, StringComparison.Ordinal)) continue;
-                name = name.Substring(0, name.Length - suffix.Length).Trim();
-                break;
-            }
-            // Standard VS Code title: active editor - root/workspace name - application.
-            // Remove the editor prefix while preserving spaces and hyphens within the project name.
-            int separator = name.IndexOf(" - ", StringComparison.Ordinal);
-            if (separator >= 0) name = name.Substring(separator + 3).Trim();
-            int remote = name.LastIndexOf(" [", StringComparison.Ordinal);
-            if (remote >= 0 && name.EndsWith("]", StringComparison.Ordinal))
-            {
-                string context = name.Substring(remote + 2);
-                string[] remoteKinds = { "SSH:", "WSL:", "Dev Container:", "Container:", "Codespaces:", "Tunnel:", "Remote:" };
-                if (remoteKinds.Any(kind => context.StartsWith(kind, StringComparison.OrdinalIgnoreCase))) name = name.Substring(0, remote).Trim();
-            }
-            name = name.TrimStart('●', '•', ' ');
-            if (name.Length == 0 || name == "Visual Studio Code" || name == "Visual Studio Code - Insiders") return "未打开项目";
-            return name;
-        }
-    }
-
-    internal static class Windows
-    {
-        [ThreadStatic] private static WindowScanner scanner;
-        internal static List<CodeWindow> Find()
-        {
-            if (scanner == null) scanner = new WindowScanner();
-            return scanner.Find();
-        }
-        private sealed class WindowScanner
-        {
-            private List<CodeWindow> found;
-            // Cache process names for this enumeration, including processes with multiple top-level windows.
-            private readonly Dictionary<uint, bool> names = new Dictionary<uint, bool>();
-            private readonly StringBuilder className = new StringBuilder(256);
-            private readonly StringBuilder title = new StringBuilder(2048);
-            private readonly StringBuilder processPath = new StringBuilder(1024);
-            private readonly Native.EnumWindowProc callback;
-            internal WindowScanner() { callback = Visit; }
-            internal List<CodeWindow> Find()
-            {
-                found = new List<CodeWindow>();
-                names.Clear(); // Never trust a process ID from an earlier enumeration.
-                Native.EnumWindows(callback, IntPtr.Zero);
-                return found;
-            }
-            private bool Visit(IntPtr hwnd, IntPtr unused)
-            {
-                if (!Native.IsWindowVisible(hwnd) || Native.GetWindow(hwnd, 4) != IntPtr.Zero) return true;
-                className.Clear();
-                Native.GetClassName(hwnd, className, className.Capacity);
-                const string prefix = "Chrome_WidgetWin_";
-                if (className.Length < prefix.Length) return true;
-                for (int i = 0; i < prefix.Length; i++) if (className[i] != prefix[i]) return true;
-                uint pid;
-                Native.GetWindowThreadProcessId(hwnd, out pid);
-                bool isCode;
-                if (!names.TryGetValue(pid, out isCode))
-                {
-                    isCode = false;
-                    // Query only this process image, rather than asking .NET Framework
-                    // Process.ProcessName to collect a system-wide process snapshot.
-                    IntPtr process = Native.OpenProcess(0x1000, false, pid);
-                    if (process != IntPtr.Zero)
-                    {
-                        try
-                        {
-                            uint length = (uint)processPath.Capacity;
-                            processPath.Clear();
-                            bool queried = Native.QueryFullProcessImageName(process, 0, processPath, ref length);
-                            if (!queried && System.Runtime.InteropServices.Marshal.GetLastWin32Error() == 122)
-                            {
-                                processPath.EnsureCapacity(32768);
-                                length = (uint)processPath.Capacity;
-                                queried = Native.QueryFullProcessImageName(process, 0, processPath, ref length);
-                            }
-                            if (queried)
-                            {
-                                string name = Path.GetFileName(processPath.ToString());
-                                isCode = name.Equals("Code.exe", StringComparison.OrdinalIgnoreCase) ||
-                                    name.Equals("Code - Insiders.exe", StringComparison.OrdinalIgnoreCase);
-                            }
-                        }
-                        finally { Native.CloseHandle(process); }
-                    }
-                    names[pid] = isCode;
-                }
-                if (!isCode) return true;
-                int cloaked;
-                if (Native.DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
-                title.Clear();
-                Native.GetWindowText(hwnd, title, title.Capacity);
-                if (title.Length > 0) found.Add(new CodeWindow { Handle = hwnd, Title = title.ToString(), Minimized = Native.IsIconic(hwnd) });
-                return true;
-            }
-        }
-        internal static bool Activate(IntPtr hwnd)
-        {
-            if (!Native.IsWindow(hwnd)) return false;
-            if (Native.IsIconic(hwnd)) Native.ShowWindowAsync(hwnd, 9);
-            return Native.SetForegroundWindow(hwnd);
         }
     }
 
@@ -199,22 +69,23 @@ namespace PeekJet
         }
     }
 
-    internal enum DockEdge { Top, Bottom, Left, Right }
-
     internal sealed class PreviewDock : Form
     {
         private readonly EventWaitHandle wake;
+        private RegisteredWaitHandle wakeWait;
+        private readonly DockSettings settings = new DockSettings();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        private readonly System.Windows.Forms.Timer eventRefreshTimer = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer pointerTimer = new System.Windows.Forms.Timer();
         private long hoverStarted = -1;
         private long hoverElapsed;
         private double hoverBrightness, dwellBrightnessStart, fadeOutFrom;
         private long fadeOutStarted = -1;
         private byte previewOpacity = 180;
-        private bool avoidWhileTyping = true;
         private long lastTypingAt = -1000000, recoveryStarted = -1;
-        private IntPtr typingWindow, keyboardHook;
+        private IntPtr keyboardHook, foregroundHook, minimizeHook;
         private Native.KeyboardHookProc keyboardCallback;
+        private Native.WinEventProc winEventCallback;
         private double typingVisibility = 1;
         internal bool TypingAvoidanceActive { get; private set; }
         private Point hoverAnchor;
@@ -230,20 +101,13 @@ namespace PeekJet
         private readonly Font brandFont = new Font("Segoe UI", 7f, FontStyle.Regular);
         private readonly Font iconFont = new Font("Segoe MDL2 Assets", 9f);
         private readonly Font menuFont = new Font("Microsoft YaHei UI", 9f);
-        private string themeId = "midnight";
         private ThemePalette palette;
         private int hoveredControl = -1;
         private IntPtr active;
-        private int hoverDelayMilliseconds = 150;
-        internal int HoverDelayMilliseconds { get { return hoverDelayMilliseconds; } }
-        private int hovered = -1, page, capacity = 4, preferredWidth = 100;
-        private bool projectNamesMode;
-        private int preferredNameWidth = 120;
-        internal bool ProjectNamesMode { get { return projectNamesMode; } }
-        private DockEdge dockEdge = DockEdge.Top;
+        internal int HoverDelayMilliseconds { get { return settings.HoverDelayMilliseconds; } }
+        private int hovered = -1, page, capacity = 4;
+        internal bool ProjectNamesMode { get { return settings.ProjectNamesMode; } }
         private bool manuallyHidden, hotkeyRegistered, disposing, arranging, arrangeAgain;
-        private bool followActive = true;
-        private string screenDevice = "";
         private string automaticScreenDevice = "";
         private string layoutScreenDevice = "";
         private Rectangle layoutWorkArea;
@@ -266,10 +130,9 @@ namespace PeekJet
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             TopMost = true;
-            BackColor = Color.FromArgb(20, 25, 34);
             Opacity = 0.58;
             DoubleBuffered = true;
-            if (!testing) ReadSettings();
+            if (!testing) settings.Load();
             ApplyTheme();
             appIcon = CreateIcon(new Size(32, 32));
             trayIcon = CreateIcon(SystemInformation.SmallIconSize);
@@ -297,6 +160,8 @@ namespace PeekJet
             MouseWheel += delegate(object sender, MouseEventArgs e) { if (SelectionEnabled) ChangePage(e.Delta < 0 ? 1 : -1); };
             timer.Interval = 650;
             timer.Tick += delegate { if (wake != null && wake.WaitOne(0)) ShowDock(); RefreshWindows(); };
+            eventRefreshTimer.Interval = 40;
+            eventRefreshTimer.Tick += delegate { eventRefreshTimer.Stop(); if (!disposing) RefreshWindows(); };
             // Transparent windows receive no mouse events; inspect the global cursor independently.
             pointerTimer.Interval = 50;
             pointerTimer.Tick += delegate { PollPointer(); };
@@ -321,7 +186,19 @@ namespace PeekJet
             int dark = palette == null || !palette.Light ? 1 : 0;
             Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
             Native.SetClickThrough(Handle, !SelectionEnabled);
-            if (!testing) StartTypingMonitor();
+            if (!testing)
+            {
+                StartTypingMonitor();
+                StartWindowMonitor();
+                if (wake != null && wakeWait == null)
+                {
+                    wakeWait = ThreadPool.RegisterWaitForSingleObject(wake, delegate(object state, bool timedOut)
+                    {
+                        if (!disposing && IsHandleCreated)
+                            try { BeginInvoke(new Action(ShowDock)); } catch (InvalidOperationException) { }
+                    }, null, -1, false);
+                }
+            }
         }
         protected override void OnShown(EventArgs e)
         {
@@ -339,111 +216,68 @@ namespace PeekJet
             if (m.Msg == 0x02E0 && IsHandleCreated && !disposing) Arrange();
         }
 
-        private void ReadSettings()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey("Software\\PeekJet") ?? Registry.CurrentUser.OpenSubKey("Software\\VSCodePreview"))
-                {
-                    if (key == null) return;
-                    preferredWidth = Math.Max(80, Math.Min(420, Convert.ToInt32(key.GetValue("PreviewWidth", 100))));
-                    // Adopt the requested smaller appearance once, then preserve subsequent size choices.
-                    if (Convert.ToInt32(key.GetValue("AppearanceVersion", 0)) < 4) preferredWidth = Math.Min(100, preferredWidth);
-                    DockEdge savedEdge;
-                    if (Enum.TryParse(Convert.ToString(key.GetValue("DockEdge", "Top")), out savedEdge) && Enum.IsDefined(typeof(DockEdge), savedEdge)) dockEdge = savedEdge;
-                    screenDevice = Convert.ToString(key.GetValue("Screen", ""));
-                    followActive = Convert.ToInt32(key.GetValue("FollowActive", 1)) != 0;
-                    avoidWhileTyping = Convert.ToInt32(key.GetValue("AvoidWhileTyping", 1)) != 0;
-                    string savedTheme = Convert.ToString(key.GetValue("Theme", "midnight"));
-                    if (ThemeCatalog.Valid(savedTheme)) themeId = savedTheme;
-                    int savedDelay = Convert.ToInt32(key.GetValue("HoverDelayMilliseconds", 150));
-                    if (savedDelay >= 50 && savedDelay <= 2000) hoverDelayMilliseconds = savedDelay;
-                    string savedDisplayMode = Convert.ToString(key.GetValue("DisplayMode", "Preview"));
-                    projectNamesMode = savedDisplayMode == "ProjectNamesMode" || savedDisplayMode == "NamesOnly";
-                    preferredNameWidth = Math.Max(100, Math.Min(440, Convert.ToInt32(key.GetValue("NameWidth", 120))));
-                }
-            }
-            catch (Exception e) { Program.Log(e); }
-        }
-        private void SaveSettings()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.CreateSubKey("Software\\PeekJet"))
-                {
-                    key.SetValue("PreviewWidth", preferredWidth);
-                    key.DeleteValue("HideAfterSwitch", false);
-                    key.SetValue("Screen", screenDevice);
-                    key.SetValue("FollowActive", followActive ? 1 : 0);
-                    key.SetValue("AppearanceVersion", 4);
-                    key.SetValue("DockEdge", dockEdge.ToString());
-                    key.SetValue("AvoidWhileTyping", avoidWhileTyping ? 1 : 0);
-                    key.SetValue("Theme", themeId);
-                    key.SetValue("HoverDelayMilliseconds", hoverDelayMilliseconds);
-                    key.SetValue("DisplayMode", projectNamesMode ? "ProjectNamesMode" : "Preview");
-                    key.SetValue("NameWidth", preferredNameWidth);
-                }
-            }
-            catch (Exception e) { Program.Log(e); }
-        }
         private Screen TargetScreen()
         {
             var screens = Screen.AllScreens;
-            if (!followActive)
+            if (!settings.FollowActive)
             {
-                var pinned = screens.FirstOrDefault(s => s.DeviceName == screenDevice);
+                var pinned = screens.FirstOrDefault(s => s.DeviceName == settings.ScreenDevice);
                 if (pinned != null) return pinned;
             }
             return screens.FirstOrDefault(s => s.DeviceName == automaticScreenDevice) ?? Screen.FromPoint(Cursor.Position);
         }
         internal void SelectDisplay(string fixedDevice)
         {
-            followActive = string.IsNullOrEmpty(fixedDevice);
-            if (followActive)
+            settings.FollowActive = string.IsNullOrEmpty(fixedDevice);
+            if (settings.FollowActive)
             {
                 active = Native.GetForegroundWindow();
                 UpdateFollowingScreen(Windows.Find());
             }
-            else screenDevice = fixedDevice;
-            if (!testing) SaveSettings();
+            else settings.ScreenDevice = fixedDevice;
+            if (!testing) settings.Save();
             Arrange();
         }
         internal void SelectTheme(string id)
         {
-            themeId = ThemeCatalog.Valid(id) ? id : "midnight";
+            settings.ThemeId = ThemeCatalog.Valid(id) ? id : "midnight";
             ApplyTheme();
-            if (!testing) SaveSettings();
+            if (!testing) settings.Save();
         }
         internal void SelectPreviewSize(int width)
         {
-            if (projectNamesMode) preferredNameWidth = Math.Max(100, Math.Min(440, width + 20));
-            else preferredWidth = Math.Max(80, Math.Min(420, width));
-            if (!testing) SaveSettings();
+            if (settings.ProjectNamesMode) settings.PreferredNameWidth = Math.Max(100, Math.Min(440, width + 20));
+            else settings.PreferredWidth = Math.Max(80, Math.Min(420, width));
+            if (!testing) settings.Save();
             Arrange();
         }
         internal void SelectProjectNamesMode(bool enabled)
         {
-            if (projectNamesMode == enabled) return;
-            projectNamesMode = enabled;
+            if (settings.ProjectNamesMode == enabled) return;
+            settings.ProjectNamesMode = enabled;
             hovered = hoveredControl = -1;
             tooltip.Hide(this);
             ResetInteraction();
             // Release DWM resources even if the dock currently has too few windows to arrange.
             foreach (var tile in Tiles) tile.Dispose();
-            if (!testing) SaveSettings();
+            if (!testing) settings.Save();
             Arrange();
             Invalidate();
         }
         internal void SelectHoverDelay(int milliseconds)
         {
-            hoverDelayMilliseconds = Math.Max(50, Math.Min(2000, milliseconds));
-            // Changing the threshold must not arm a partly completed dwell.
-            ResetInteraction();
-            if (!testing) SaveSettings();
+            int clamped = Math.Max(50, Math.Min(2000, milliseconds));
+            if (settings.HoverDelayMilliseconds == clamped) return;
+            settings.HoverDelayMilliseconds = clamped;
+            // Changing the threshold must not arm a partly completed dwell,
+            // while preserving open-menu interaction if adjusted from the menu.
+            if (menu.Visible) ResetDwell();
+            else ResetInteraction();
+            if (!testing) settings.Save();
         }
         private void ApplyTheme()
         {
-            palette = ThemeCatalog.Resolve(themeId);
+            palette = ThemeCatalog.Resolve(settings.ThemeId);
             BackColor = palette.Surface;
             menu.Font = menuFont;
             menu.BackColor = palette.Surface;
@@ -500,9 +334,9 @@ namespace PeekJet
         }
         internal void SelectEdge(DockEdge edge)
         {
-            dockEdge = edge;
+            settings.DockEdge = edge;
             page = 0;
-            if (!testing) SaveSettings();
+            if (!testing) settings.Save();
             Arrange();
         }
         private void UpdateFollowingScreen(List<CodeWindow> found)
@@ -608,15 +442,15 @@ namespace PeekJet
             using (var graphics = CreateGraphics()) scale = graphics.DpiX / 96f;
             layoutScreenDevice = target.DeviceName;
             layoutWorkArea = area;
-            bool vertical = dockEdge == DockEdge.Left || dockEdge == DockEdge.Right;
-            int margin = S(8), gap = S(6), width = S(preferredWidth);
+            bool vertical = settings.DockEdge == DockEdge.Left || settings.DockEdge == DockEdge.Right;
+            int margin = S(8), gap = S(6), width = S(settings.PreferredWidth);
             int headerHeight = S(12), footerHeight = S(10);
             int contentLeft = margin + S(18), contentRight = margin + S(34);
-            if (projectNamesMode)
+            if (settings.ProjectNamesMode)
             {
-                width = S(preferredNameWidth);
+                width = S(settings.PreferredNameWidth);
                 headerHeight = vertical ? S(28) : S(6);
-                footerHeight = vertical ? S(38) : S(6);
+                footerHeight = vertical ? S(42) : S(10);
                 gap = S(4);
                 contentLeft = vertical ? margin : S(72);
                 contentRight = vertical ? margin : S(42);
@@ -625,8 +459,8 @@ namespace PeekJet
             width = Math.Min(width, usable - contentLeft - contentRight);
             width = Math.Min(width, Math.Max(S(60), (int)((area.Height - S(20) - headerHeight - footerHeight - S(22)) * 16.0 / 9.0)));
             int previewHeight = (int)(width * 9.0 / 16.0);
-            int tileHeight = projectNamesMode ? S(24) : previewHeight + S(22);
-            if (projectNamesMode && !vertical && windows.Count > Math.Min(10, Math.Max(1, (usable - contentLeft - contentRight + gap) / (width + gap))))
+            int tileHeight = settings.ProjectNamesMode ? S(24) : previewHeight + S(22);
+            if (settings.ProjectNamesMode && !vertical && windows.Count > Math.Min(10, Math.Max(1, (usable - contentLeft - contentRight + gap) / (width + gap))))
                 contentRight = S(94);
             capacity = vertical ? Math.Max(1, Math.Min(10, (area.Height - S(20) - headerHeight - footerHeight + gap) / (tileHeight + gap))) :
                 Math.Max(1, Math.Min(10, (usable - contentLeft - contentRight + gap) / (width + gap)));
@@ -640,10 +474,10 @@ namespace PeekJet
             previousButton = !hasPages ? Rectangle.Empty : new Rectangle(controlX + S(2), controlY - S(22), S(22), S(20));
             nextButton = !hasPages ? Rectangle.Empty : new Rectangle(controlX + S(2), controlY + S(28), S(22), S(20));
             minimizeButton = new Rectangle(controlX, controlY, S(26), S(26));
-            if (projectNamesMode)
+            if (settings.ProjectNamesMode)
             {
                 // Short docks need horizontal paging controls; a vertical control stack would clip.
-                int buttonY = vertical ? ClientSize.Height - S(32) : (ClientSize.Height - S(26)) / 2;
+                int buttonY = vertical ? ClientSize.Height - S(36) : (ClientSize.Height - S(26)) / 2;
                 int buttonX = vertical ? (ClientSize.Width - S(26)) / 2 : ClientSize.Width - S(34);
                 minimizeButton = new Rectangle(buttonX, buttonY, S(26), S(26));
                 previousButton = !hasPages ? Rectangle.Empty : new Rectangle(vertical ? buttonX - S(28) : buttonX - S(52), buttonY, S(24), S(26));
@@ -657,7 +491,7 @@ namespace PeekJet
                 else tile = new PreviewTile();
                 tile.Window = window;
                 tile.Bounds = new Rectangle(vertical ? contentLeft : contentLeft + i * (width + gap), vertical ? headerHeight + i * (tileHeight + gap) : headerHeight, width, tileHeight);
-                tile.Preview = projectNamesMode ? Rectangle.Empty : new Rectangle(tile.Bounds.X + S(3), tile.Bounds.Y + S(3), width - S(6), previewHeight - S(6));
+                tile.Preview = settings.ProjectNamesMode ? Rectangle.Empty : new Rectangle(tile.Bounds.X + S(3), tile.Bounds.Y + S(3), width - S(6), previewHeight - S(6));
                 Tiles.Add(tile);
                 UpdateThumbnail(tile);
             }
@@ -671,7 +505,7 @@ namespace PeekJet
             var area = TargetScreen().WorkingArea;
             int centerX = area.Left + (area.Width - Width) / 2, centerY = area.Top + (area.Height - Height) / 2;
             Point point;
-            switch (dockEdge)
+            switch (settings.DockEdge)
             {
                 case DockEdge.Bottom: point = new Point(centerX, area.Bottom - Height); break;
                 case DockEdge.Left: point = new Point(area.Left, centerY); break;
@@ -682,7 +516,7 @@ namespace PeekJet
         }
         private void UpdateThumbnail(PreviewTile tile, bool querySource = true)
         {
-            if (projectNamesMode) return;
+            if (settings.ProjectNamesMode) return;
             if (tile.Thumbnail == IntPtr.Zero)
             {
                 IntPtr thumbnail;
@@ -728,9 +562,28 @@ namespace PeekJet
             Hide();
             foreach (var tile in Tiles) tile.Dispose();
         }
-        private void ShowDock() { ClearTypingAvoidance(); manuallyHidden = false; RefreshWindows(); }
+        private void ShowDock()
+        {
+            ClearTypingAvoidance();
+            manuallyHidden = false;
+            if (!testing) RefreshWindows();
+            else if (windows.Count >= 2 && !Visible) { Show(); Arrange(); }
+        }
 
         private static long MonotonicMilliseconds() { return (long)(Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency); }
+        private void StartWindowMonitor()
+        {
+            if (foregroundHook != IntPtr.Zero) return;
+            winEventCallback = delegate(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint eventThread, uint eventTime)
+            {
+                if (disposing || !IsHandleCreated || idObject != 0 || idChild != 0) return;
+                eventRefreshTimer.Stop();
+                eventRefreshTimer.Start();
+            };
+            foregroundHook = Native.SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, winEventCallback, 0, 0, 0x0002);
+            minimizeHook = Native.SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, winEventCallback, 0, 0, 0x0002);
+            if (foregroundHook != IntPtr.Zero && minimizeHook != IntPtr.Zero) timer.Interval = 1200;
+        }
         internal bool StartTypingMonitor()
         {
             if (keyboardHook != IntPtr.Zero) return true;
@@ -748,20 +601,15 @@ namespace PeekJet
         }
         internal void RecordKeyboardActivity(IntPtr foreground, long milliseconds)
         {
-            if (!avoidWhileTyping || !Visible || menu.Visible || foreground == Handle) return;
-            typingWindow = foreground;
+            if (!settings.AvoidWhileTyping || !Visible || menu.Visible || foreground == Handle) return;
             lastTypingAt = milliseconds;
             pointerTimer.Interval = 16;
-        }
-        private bool OverlapsWindow(IntPtr window)
-        {
-            Native.Rect rect;
-            return Native.GetWindowRect(window, out rect) && Bounds.IntersectsWith(new Rectangle(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top));
+            if (!TypingAvoidanceActive) AdvanceTypingAvoidance(milliseconds, foreground);
         }
         internal void AdvanceTypingAvoidance(long milliseconds, IntPtr foreground)
         {
             long elapsed = milliseconds - lastTypingAt;
-            bool avoiding = avoidWhileTyping && Visible && !menu.Visible && !dragPending && elapsed >= 0 && elapsed < 1200;
+            bool avoiding = settings.AvoidWhileTyping && Visible && !menu.Visible && !dragPending && elapsed >= 0 && elapsed < 1200;
             if (avoiding != TypingAvoidanceActive)
             {
                 TypingAvoidanceActive = avoiding;
@@ -780,7 +628,6 @@ namespace PeekJet
         internal void ClearTypingAvoidance()
         {
             lastTypingAt = -1000000;
-            typingWindow = IntPtr.Zero;
             TypingAvoidanceActive = false;
             recoveryStarted = -1;
             typingVisibility = 1;
@@ -936,12 +783,12 @@ namespace PeekJet
             {
                 // A deliberate cross-monitor drop pins the destination so automatic following
                 // does not immediately undo the user's move.
-                followActive = false;
-                screenDevice = screen.DeviceName;
+                settings.FollowActive = false;
+                settings.ScreenDevice = screen.DeviceName;
             }
-            dockEdge = NearestEdge(screen.WorkingArea, screenPoint);
+            settings.DockEdge = NearestEdge(screen.WorkingArea, screenPoint);
             page = 0;
-            if (!testing) SaveSettings();
+            if (!testing) settings.Save();
             Arrange();
             return true;
         }
@@ -960,6 +807,20 @@ namespace PeekJet
             if (Math.Abs(point.X - area.Right) < distance) edge = DockEdge.Right;
             return edge;
         }
+        internal Point TooltipLocation(Point pointer)
+        {
+            switch (settings.DockEdge)
+            {
+                case DockEdge.Top:
+                    return new Point(pointer.X, pointer.Y + S(24));
+                case DockEdge.Right:
+                    return new Point(Math.Max(0, pointer.X - S(80)), Math.Max(S(4), pointer.Y - S(28)));
+                case DockEdge.Left:
+                    return new Point(pointer.X + S(16), Math.Max(S(4), pointer.Y - S(28)));
+                default:
+                    return new Point(pointer.X, pointer.Y - S(34));
+            }
+        }
         private void OnPointerMove(object sender, MouseEventArgs e)
         {
             if (dragPending) { MoveDrag(Cursor.Position); return; }
@@ -975,7 +836,11 @@ namespace PeekJet
             if (!testing)
             {
                 string detail = index >= 0 ? Tiles[index].Window.Title : nextControl == 0 ? "上一页" : nextControl == 1 ? "下一页" : nextControl == 2 ? "最小化全部 VS Code 窗口" : "";
-                if (detail.Length > 0) tooltip.Show(detail, this, e.X, e.Y - S(34), 4000);
+                if (detail.Length > 0)
+                {
+                    Point tip = TooltipLocation(e.Location);
+                    tooltip.Show(detail, this, tip.X, tip.Y, 4000);
+                }
             }
             Invalidate();
         }
@@ -1016,8 +881,8 @@ namespace PeekJet
             if (palette == null) return;
             g.Clear(palette.Surface);
             ThemeDrawing.Stroke(g, ClientRectangle, CornerRadius, palette.Border, 1);
-            bool namesVertical = projectNamesMode && (dockEdge == DockEdge.Left || dockEdge == DockEdge.Right);
-            if (projectNamesMode)
+            bool namesVertical = settings.ProjectNamesMode && (settings.DockEdge == DockEdge.Left || settings.DockEdge == DockEdge.Right);
+            if (settings.ProjectNamesMode)
             {
                 var brandBounds = namesVertical ? new Rectangle(0, 0, Width, S(28)) : new Rectangle(S(8), 0, S(54), Height);
                 TextRenderer.DrawText(g, "PeekJet", brandFont, brandBounds, Blend(palette.Surface, palette.Muted, 0.78f),
@@ -1034,7 +899,7 @@ namespace PeekJet
                     g.DrawString("P E E K J E T", brandFont, brush, new RectangleF(-Height / 2f, -S(10), Height, S(20)), format);
                 g.Restore(brandState);
             }
-            if (projectNamesMode && !namesVertical)
+            if (settings.ProjectNamesMode && !namesVertical)
                 using (var pen = new Pen(Blend(palette.Surface, palette.Border, 0.65f)))
                     g.DrawLine(pen, S(65), S(12), S(65), Height - S(12));
             DrawMinimizeButton(g);
@@ -1049,7 +914,7 @@ namespace PeekJet
                 bool selected = tile.Window.Handle == active;
                 bool pointed = !selected && SelectionEnabled && i == hovered;
                 Color edge = selected ? Blend(palette.Surface, palette.Border, 0.35f) : pointed ? Blend(palette.Border, palette.Accent, 0.5f) : Blend(palette.Surface, palette.Border, 0.6f);
-                if (projectNamesMode)
+                if (settings.ProjectNamesMode)
                 {
                     ThemeDrawing.Fill(g, tile.Bounds, S(6), selected ? palette.Surface : pointed ? palette.Hover : Blend(palette.Surface, palette.Card, 0.5f));
                     if (pointed) ThemeDrawing.Stroke(g, tile.Bounds, S(6), Blend(palette.Hover, palette.Accent, 0.45f), 1);
@@ -1123,7 +988,7 @@ namespace PeekJet
         {
             if (minimizeButton.IsEmpty) return;
             bool pointed = SelectionEnabled && hoveredControl == 2;
-            if (projectNamesMode)
+            if (settings.ProjectNamesMode)
             {
                 if (pointed) ThemeDrawing.Fill(g, minimizeButton, S(6), palette.Hover);
                 int y = minimizeButton.Top + minimizeButton.Height / 2;
@@ -1151,32 +1016,32 @@ namespace PeekJet
             menu.Items.Add(Visible ? "隐藏预览 (Ctrl+Alt+V)" : "显示预览 (Ctrl+Alt+V)", null, delegate { Toggle(); });
             menu.Items.Add(new ToolStripSeparator());
             var themes = new ToolStripMenuItem("外观主题");
-            var systemTheme = new ToolStripMenuItem("跟随系统") { Checked = themeId == "system" };
+            var systemTheme = new ToolStripMenuItem("跟随系统") { Checked = settings.ThemeId == "system" };
             systemTheme.Click += delegate { SelectTheme("system"); };
             themes.DropDownItems.Add(systemTheme);
             themes.DropDownItems.Add(new ToolStripSeparator());
             foreach (var entry in ThemeCatalog.All)
             {
                 string id = entry.Id;
-                var item = new ToolStripMenuItem(entry.Name) { Checked = themeId == id };
+                var item = new ToolStripMenuItem(entry.Name) { Checked = settings.ThemeId == id };
                 item.Click += delegate { SelectTheme(id); };
                 themes.DropDownItems.Add(item);
             }
             menu.Items.Add(themes);
             var modes = new ToolStripMenuItem("显示模式");
-            var previews = new ToolStripMenuItem("实时预览") { Checked = !projectNamesMode };
+            var previews = new ToolStripMenuItem("实时预览") { Checked = !settings.ProjectNamesMode };
             previews.Click += delegate { SelectProjectNamesMode(false); };
-            var names = new ToolStripMenuItem("项目名称模式") { Checked = projectNamesMode };
+            var names = new ToolStripMenuItem("项目名称模式") { Checked = settings.ProjectNamesMode };
             names.Click += delegate { SelectProjectNamesMode(true); };
             modes.DropDownItems.Add(previews); modes.DropDownItems.Add(names);
             menu.Items.Add(modes);
-            var sizes = new ToolStripMenuItem(projectNamesMode ? "标签宽度" : "预览大小");
+            var sizes = new ToolStripMenuItem(settings.ProjectNamesMode ? "标签宽度" : "预览大小");
             int[] values = { 80, 100, 120, 160 };
-            string[] labels = projectNamesMode ? new[] { "窄", "紧凑（默认）", "标准", "宽" } : new[] { "极小", "迷你（默认）", "小", "中" };
+            string[] labels = settings.ProjectNamesMode ? new[] { "窄", "紧凑（默认）", "标准", "宽" } : new[] { "极小", "迷你（默认）", "小", "中" };
             for (int i = 0; i < values.Length; i++)
             {
                 int value = values[i];
-                var item = new ToolStripMenuItem(labels[i]) { Checked = projectNamesMode ? preferredNameWidth == value + 20 : preferredWidth == value };
+                var item = new ToolStripMenuItem(labels[i]) { Checked = settings.ProjectNamesMode ? settings.PreferredNameWidth == value + 20 : settings.PreferredWidth == value };
                 item.Click += delegate { SelectPreviewSize(value); };
                 sizes.DropDownItems.Add(item);
             }
@@ -1186,14 +1051,14 @@ namespace PeekJet
             foreach (int milliseconds in delays)
             {
                 int value = milliseconds;
-                var item = new ToolStripMenuItem(value + " ms" + (value == 150 ? "（默认）" : "")) { Checked = hoverDelayMilliseconds == value };
+                var item = new ToolStripMenuItem(value + " ms" + (value == 150 ? "（默认）" : "")) { Checked = settings.HoverDelayMilliseconds == value };
                 item.Click += delegate { SelectHoverDelay(value); };
                 activation.DropDownItems.Add(item);
             }
             activation.DropDownItems.Add(new ToolStripSeparator());
-            var customDelay = new ToolStripMenuItem("自定义（50–2000 ms）") { Checked = !delays.Contains(hoverDelayMilliseconds) };
+            var customDelay = new ToolStripMenuItem("自定义（50–2000 ms）") { Checked = !delays.Contains(settings.HoverDelayMilliseconds) };
             var delayInput = new NumericUpDown {
-                Minimum = 50, Maximum = 2000, Increment = 10, Value = hoverDelayMilliseconds,
+                Minimum = 50, Maximum = 2000, Increment = 10, Value = settings.HoverDelayMilliseconds,
                 Width = S(112), Font = menuFont, BackColor = palette.Card, ForeColor = palette.Text
             };
             delayInput.ValueChanged += delegate { SelectHoverDelay((int)delayInput.Value); };
@@ -1206,26 +1071,26 @@ namespace PeekJet
             for (int i = 0; i < edgeValues.Length; i++)
             {
                 DockEdge edge = edgeValues[i];
-                var item = new ToolStripMenuItem(edgeLabels[i]) { Checked = dockEdge == edge };
+                var item = new ToolStripMenuItem(edgeLabels[i]) { Checked = settings.DockEdge == edge };
                 item.Click += delegate { SelectEdge(edge); };
                 edges.DropDownItems.Add(item);
             }
             menu.Items.Add(edges);
             var displays = new ToolStripMenuItem("显示位置");
-            var automatic = new ToolStripMenuItem("自动跟随 VS Code（推荐）") { Checked = followActive };
+            var automatic = new ToolStripMenuItem("自动跟随 VS Code（推荐）") { Checked = settings.FollowActive };
             automatic.Click += delegate { SelectDisplay(null); };
             displays.DropDownItems.Add(automatic);
             displays.DropDownItems.Add(new ToolStripSeparator());
             foreach (var screen in Screen.AllScreens)
             {
                 string device = screen.DeviceName;
-                var item = new ToolStripMenuItem("固定到 " + device + (screen.Primary ? "（主屏）" : "")) { Checked = !followActive && screenDevice == device };
+                var item = new ToolStripMenuItem("固定到 " + device + (screen.Primary ? "（主屏）" : "")) { Checked = !settings.FollowActive && settings.ScreenDevice == device };
                 item.Click += delegate { SelectDisplay(device); };
                 displays.DropDownItems.Add(item);
             }
             menu.Items.Add(displays);
-            var avoidance = new ToolStripMenuItem("输入时自动隐藏（推荐）") { Checked = avoidWhileTyping };
-            avoidance.Click += delegate { avoidWhileTyping = !avoidWhileTyping; ClearTypingAvoidance(); if (!testing) SaveSettings(); };
+            var avoidance = new ToolStripMenuItem("输入时自动隐藏（推荐）") { Checked = settings.AvoidWhileTyping };
+            avoidance.Click += delegate { settings.AvoidWhileTyping = !settings.AvoidWhileTyping; ClearTypingAvoidance(); if (!testing) settings.Save(); };
             menu.Items.Add(avoidance);
             menu.Items.Add("刷新窗口", null, delegate { RefreshWindows(); Arrange(); });
             menu.Items.Add(new ToolStripSeparator());
@@ -1236,7 +1101,7 @@ namespace PeekJet
         private void PreferencesChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             if (IsHandleCreated && !disposing)
-                try { BeginInvoke(new Action(delegate { if (themeId == "system") ApplyTheme(); Arrange(); })); } catch (InvalidOperationException) { }
+                try { BeginInvoke(new Action(delegate { if (settings.ThemeId == "system") ApplyTheme(); Arrange(); })); } catch (InvalidOperationException) { }
         }
         private void QueueArrange()
         {
@@ -1253,7 +1118,11 @@ namespace PeekJet
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged;
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged -= PreferencesChanged;
                 timer.Stop(); timer.Dispose();
+                eventRefreshTimer.Stop(); eventRefreshTimer.Dispose();
                 pointerTimer.Stop(); pointerTimer.Dispose();
+                if (wakeWait != null) { wakeWait.Unregister(null); wakeWait = null; }
+                if (foregroundHook != IntPtr.Zero) { Native.UnhookWinEvent(foregroundHook); foregroundHook = IntPtr.Zero; }
+                if (minimizeHook != IntPtr.Zero) { Native.UnhookWinEvent(minimizeHook); minimizeHook = IntPtr.Zero; }
                 if (keyboardHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(keyboardHook); keyboardHook = IntPtr.Zero; }
                 if (IsHandleCreated && hotkeyRegistered) Native.UnregisterHotKey(Handle, 1);
                 foreach (var tile in Tiles) tile.Dispose();
